@@ -248,6 +248,16 @@ def _default_adapter_factory(device: TopologyDevice) -> DeviceAdapter:
     cfg = env()
     vendor = cfg.get("DEVICE_VENDOR", "cisco")
     transport = cfg.get("DEVICE_TRANSPORT", "ssh").strip().lower() or "ssh"
+    if transport == "ssh-shell":
+        from netops_ai.devices.ssh_shell import SSHShellDeviceAdapter
+
+        return SSHShellDeviceAdapter(
+            vendor,
+            host=device.host,
+            port=int(cfg.get("DEVICE_PORT", "22")),
+            username=cfg.get("DEVICE_USERNAME", ""),
+            password=cfg.get("DEVICE_PASSWORD", ""),
+        )
     if transport == "telnet":
         return TelnetDeviceAdapter(
             vendor,

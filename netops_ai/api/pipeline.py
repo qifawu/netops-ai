@@ -176,7 +176,18 @@ def _device_adapter_from_env(env: dict, vendor: str):
             password=env.get("DEVICE_PASSWORD", ""),
             timeout=10,
         )
-    raise ValueError("DEVICE_TRANSPORT 只能是 ssh 或 telnet")
+    if transport == "ssh-shell":  # SSH 服务端不支持 exec 通道的设备（认证过、但命令通道被断）：开交互式 shell
+        from netops_ai.devices.ssh_shell import SSHShellDeviceAdapter
+
+        return SSHShellDeviceAdapter(
+            vendor,
+            host=env.get("DEVICE_HOST", ""),
+            port=int(env.get("DEVICE_PORT", "22")),
+            username=env.get("DEVICE_USERNAME", ""),
+            password=env.get("DEVICE_PASSWORD", ""),
+            timeout=10,
+        )
+    raise ValueError("DEVICE_TRANSPORT 只能是 ssh、ssh-shell 或 telnet")
 
 
 def _pick_device_host_from_interfaces(interfaces: list[dict], fallback: str = "") -> str:

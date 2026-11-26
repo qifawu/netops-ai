@@ -110,7 +110,7 @@ FIELDS: tuple[SettingField, ...] = (
     SettingField("DEVICE_USERNAME", "设备账号", "connection", "device", "这个账号在设备上必须是只读权限（Cisco privilege 1 等），命令白名单是第一层，这个账号是第二层"),
     SettingField("DEVICE_PASSWORD", "设备密码", "connection", "device", "只读账号密码"),
     SettingField("DEVICE_VENDOR", "设备厂商", "connection", "device", "决定命令语法/白名单走哪套模板，例如 cisco"),
-    SettingField("DEVICE_TRANSPORT", "设备连接方式", "connection", "device", "默认走 SSH；只有 console/应急路径才显式改成 telnet（明文协议）"),
+    SettingField("DEVICE_TRANSPORT", "设备连接方式", "connection", "device", "默认走 SSH；SSH 不支持命令通道的设备（认证通过却被断开）填 ssh-shell；只有 console/应急路径才显式改成 telnet（明文协议）"),
     SettingField("DEVICE_TELNET_PORT", "设备 Telnet 端口", "connection", "device", "显式设置 DEVICE_TRANSPORT=telnet 才会用到，默认 23", numeric=True),
     # ---- 连接配置 / 知识库 ----
     SettingField("DOC_SEARCH_DB", "知识库数据库路径", "connection", "kb", "SQLite FTS5 检索库文件路径，不配用默认 records/docs_kb.db"),
