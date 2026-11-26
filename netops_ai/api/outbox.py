@@ -32,6 +32,8 @@ def senders() -> dict[str, Any]:
     out: dict[str, Any] = {"email": OB.email_sender(e)}
     if e.get("FEISHU_WEBHOOK_URL", "").startswith("http"):
         out["feishu"] = OB.feishu_sender(e["FEISHU_WEBHOOK_URL"])
+    if OB.notify_targets(e):
+        out["notify"] = OB.notify_sender(e)
     return out
 
 

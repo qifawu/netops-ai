@@ -38,7 +38,8 @@ ENV_PATH = REPO_ROOT / ".env"
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 #: 字段名带这几个词（大小写不敏感）就按敏感处理——**唯一判定入口，别在别处手写这条规则**。
-SENSITIVE_MARKERS = frozenset({"PASSWORD", "SECRET", "TOKEN", "KEY"})
+# URLS：NOTIFY_URLS 是 Apprise 通知地址清单，地址里直接带 token / 密码，必须当凭证处理
+SENSITIVE_MARKERS = frozenset({"PASSWORD", "SECRET", "TOKEN", "KEY", "URLS"})
 
 
 def is_sensitive(key: str) -> bool:
@@ -102,6 +103,7 @@ FIELDS: tuple[SettingField, ...] = (
     SettingField("FEISHU_APP_ID", "飞书应用 App ID", "connection", "feishu", "通道二：应用身份，跟 App Secret / Chat ID 三个配套使用"),
     SettingField("FEISHU_APP_SECRET", "飞书应用 App Secret", "connection", "feishu", "应用身份的密钥，不进仓库"),
     SettingField("FEISHU_CHAT_ID", "飞书群 ID", "connection", "feishu", "应用身份要发到哪个群"),
+    SettingField("NOTIFY_URLS", "通用通知地址", "connection", "notify", "基于 Apprise 的通知目标（Slack / Teams / 钉钉 / 企业微信 / Telegram / 通用 webhook 等），每行一个，可写成 `标签|地址`；地址含凭证，只写不回显"),
     # ---- 连接配置 / 设备账号（netops_ai/api/pipeline.py::_device_adapter_from_env） ----
     SettingField("DEVICE_HOST", "设备管理地址", "connection", "device", "未找到现成说明，字面意思：设备的管理 IP（告警路径其实按 Zabbix 上报的接口地址现取，这里是定时任务等场景的兜底/默认值）"),
     SettingField("DEVICE_PORT", "设备 SSH 端口", "connection", "device", "DEVICE_TRANSPORT=ssh 时使用，默认 22", numeric=True),

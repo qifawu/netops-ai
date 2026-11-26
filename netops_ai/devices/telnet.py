@@ -16,8 +16,11 @@ from .base import DeviceAdapter
 _PAGING_COMMAND = {
     "cisco": "terminal length 0",
 }
-_PROMPT_RE = re.compile(r"(?:^|\r?\n)(?:[A-Za-z0-9_.:/()-]+[>#]|<[^>\r\n]+>|\[[^\]\r\n]+\])\s*$")
-_LOGIN_PROMPT_RE = re.compile(r"(?:username|login|password)\s*:\s*$", re.IGNORECASE)
+# `$`：Cumulus（Linux shell）普通用户提示符形如 `cumulus@cumulus:mgmt:~$`，所以字符类里要有 `@ ~`
+_PROMPT_RE = re.compile(r"(?:^|\r?\n)(?:[A-Za-z0-9_.:/()@~-]+[>#$]|<[^>\r\n]+>|\[[^\]\r\n]+\])\s*$")
+_MORE_RE = re.compile(r"-{2,}\s*More\s*-{2,}\s*")  # `---- More ----`（各家设备分页提示基本都是这个样子）
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")  # 翻页时设备用光标控制序列擦掉 More 那行
+_LOGIN_PROMPT_RE =re.compile(r"(?:username|login|password)\s*:\s*$", re.IGNORECASE)
 
 
 class TelnetDeviceAdapter(DeviceAdapter):
@@ -52,17 +55,22 @@ class TelnetDeviceAdapter(DeviceAdapter):
         data = b""
         old_timeout = self._sock.gettimeout() if hasattr(self._sock, "gettimeout") else self.timeout
         self._sock.settimeout(min(0.2, self.timeout))
+        last_data = time.monotonic()
         try:
             while time.monotonic() < deadline:
                 try:
                     chunk = self._sock.recv(8192)
                 except socket.timeout:
-                    if data:
+                    # 已有数据但还没见到提示符：慢命令（设备在算，比如 `display current-configuration | include`）
+                    # 会先回显命令、静默好几秒才出结果。以前这里一静默 0.2 秒就返回，慢命令只拿到回显、输出是空的。
+                    # 现在要静默满 `wait` 秒才算读完；见到提示符的情况在下面照旧立即返回。
+                    if data and time.monotonic() - last_data >= wait:
                         return data.decode(errors="replace")
                     continue
                 if not chunk:
                     break
                 data += chunk
+                last_data = time.monotonic()
                 text = data.decode(errors="replace")
                 if self._looks_complete(text):
                     return text
@@ -83,14 +91,23 @@ class TelnetDeviceAdapter(DeviceAdapter):
 
         self._sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
         self._sock.settimeout(self.timeout)
-        self._read_until_quiet(1.0)  # 欢迎 banner / Username: 提示
+        banner = self._read_until_quiet(1.0)  # 欢迎 banner / Username: 提示
 
-        self._sock.sendall((self.username + "\r\n").encode())
-        self._read_until_quiet(1.0)  # Password: 提示
-        self._sock.sendall((self.password + "\r\n").encode())
-        out = self._read_until_quiet(1.5)
+        if self.username:
+            # 控制台口连上后常常静默（只有 telnet 协商字节），要先回车才会吐出 Username: 提示（真机实测如此）；
+            # 没等到提示就直接发用户名，会被当成一条「认证失败」并被设备锁几秒
+            if not _LOGIN_PROMPT_RE.search(banner[-200:]):
+                self._sock.sendall(b"\r\n")
+                self._read_until_quiet(1.5)
+            self._sock.sendall((self.username + "\r\n").encode())
+            self._read_until_quiet(1.0)  # Password: 提示
+            self._sock.sendall((self.password + "\r\n").encode())
+            out = self._read_until_quiet(1.5)
+        else:  # 空用户名 = 这个口不要求登录（比如实验环境里没配 AAA 的控制台），回车拿提示符
+            self._sock.sendall(b"\r\n")
+            out = self._read_until_quiet(1.5)
 
-        if ">" not in out and "#" not in out:
+        if ">" not in out and "#" not in out and "$" not in out:
             self.close()
             raise RuntimeError(f"telnet 登录失败，没拿到期望的提示符：{out[-200:]!r}")
 
@@ -98,13 +115,40 @@ class TelnetDeviceAdapter(DeviceAdapter):
 
         paging_cmd = _PAGING_COMMAND.get(self.vendor)
         if paging_cmd:
+            self._drain(1.0)  # 登录后设备常接着吐告警/提示，先等它吐完再敲，免得关分页命令被吃掉
             self._sock.sendall((paging_cmd + "\r\n").encode())
             self._read_until_quiet(1.0)
 
+    def _drain(self, quiet: float = 0.4) -> None:
+        """发命令前先把上一条命令没读完的尾巴（慢设备的输出、迟到的提示符）清掉，否则会串进这一条的回显里，
+        表现为「这条命令输出为空、下一条输出里带着上一条的命令」（真机实测如此）。"""
+        if not hasattr(self._sock, "gettimeout"):  # 测试里的假 socket：数据是预先排好的，没有"迟到的尾巴"可清
+            return
+        old = self._sock.gettimeout()
+        self._sock.settimeout(quiet)
+        try:
+            while True:
+                try:
+                    if not self._sock.recv(8192):
+                        break
+                except socket.timeout:
+                    break
+        finally:
+            self._sock.settimeout(old)
+
     def _execute_one(self, command: str) -> str:
         self._ensure_connected()
+        self._drain()
         self._sock.sendall((command + "\r\n").encode())
         raw = self._read_until_quiet(2.5)
+        # 分页兜底：关分页命令偶尔被登录后的提示/告警吃掉（真机实测），输出会停在 `---- More ----`。
+        # 这种情况每遇到一次发一个空格翻页，直到出现真正的提示符；上限防止死循环。
+        for _ in range(300):
+            if not _MORE_RE.search(raw[-120:]):
+                break
+            self._sock.sendall(b" ")
+            raw += self._read_until_quiet(2.5)
+        raw = _MORE_RE.sub("", _ANSI_RE.sub("", raw))
         return self._strip_echo_and_prompt(raw, command)
 
     @staticmethod
@@ -125,7 +169,7 @@ class TelnetDeviceAdapter(DeviceAdapter):
 
     @staticmethod
     def _is_prompt_line(line: str) -> bool:
-        return bool(re.fullmatch(r"(?:[A-Za-z0-9_.:/()-]+[>#]|<[^>\r\n]+>|\[[^\]\r\n]+\])", line))
+        return bool(re.fullmatch(r"(?:[A-Za-z0-9_.:/()@~-]+[>#$]|<[^>\r\n]+>|\[[^\]\r\n]+\])", line))
 
     def close(self) -> None:
         if self._sock is not None:

@@ -39,7 +39,7 @@ def traffic_report(kind: str, host: list[str] = Query(default=[])):
 
 
 class DraftRequest(BaseModel):
-    channel: str = Field(default="email", pattern="^(email|feishu)$")
+    channel: str = Field(default="email", pattern="^(email|feishu|notify)$")
     to: list[str] = Field(default_factory=list, max_length=20)
     hosts: list[str] = Field(default_factory=list, max_length=50)
 

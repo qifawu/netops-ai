@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { cn } from "./api";
 
 /** 页面里共用的几块积木。间距 / 字号 / 圆角统一在这里定，各页别再自己发明。
@@ -15,6 +15,32 @@ export function CardHead({ title, note, right, icon }: { title: string; note?: s
       <span className="text-[0.9375rem] font-semibold text-slate-900">{title}</span>
       {note && <span className="text-xs text-dim">{note}</span>}
       {right && <span className="ml-auto">{right}</span>}
+    </div>
+  );
+}
+
+/** 可折叠卡片：默认只露一行标题 + 摘要，点开才展示内容。页面信息多的地方（设置、详情）用它，别一次全摊开。
+ *  `forceOpen` 为真时（比如里面有未保存的改动、有报错）保持展开，避免用户改了东西却看不见。 */
+export function FoldCard({ title, icon, summary, right, defaultOpen = false, forceOpen = false, children, className }: {
+  title: string; icon?: ReactNode; summary?: ReactNode; right?: ReactNode; defaultOpen?: boolean; forceOpen?: boolean;
+  children: ReactNode; className?: string;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const shown = open || forceOpen;
+  return (
+    <div className={cn("overflow-hidden rounded-[10px] border border-line bg-card", className)}>
+      <div className={cn("flex min-h-[48px] items-center gap-2 px-5 py-2.5", shown && "border-b border-line")}>
+        <button type="button" aria-expanded={shown} onClick={() => setOpen(!shown)}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left">
+          <svg viewBox="0 0 24 24" className={cn("h-4 w-4 shrink-0 text-slate-400 transition-transform", shown && "rotate-90")}
+            fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 6 6 6-6 6" /></svg>
+          {icon && <span className="flex shrink-0 text-slate-500 [&>svg]:!text-slate-500">{icon}</span>}
+          <span className="text-[0.9375rem] font-semibold text-slate-900">{title}</span>
+          {summary && <span className="truncate text-xs text-dim">{summary}</span>}
+        </button>
+        {right && <span className="ml-auto shrink-0">{right}</span>}
+      </div>
+      {shown && children}
     </div>
   );
 }

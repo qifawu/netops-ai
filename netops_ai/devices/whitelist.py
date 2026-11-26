@@ -218,8 +218,9 @@ class CommandWhitelist:
             return Verdict(True, cmd, self.vendor, rule="active-test")
 
         for prefix, _ in _ALLOWED[self.vendor]:
-            if verb == prefix:
-                if len(tokens) == 1:
+            ptoks = prefix.split()
+            if [t.lower() for t in tokens[: len(ptoks)]] == ptoks:
+                if len(tokens) == len(ptoks):
                     return self._deny(
                         cmd, f"{prefix!r} 后面什么都没跟，不是一条完整命令"
                     )

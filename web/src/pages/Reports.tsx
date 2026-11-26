@@ -5,7 +5,7 @@ import { Badge, Card, CardHead, Empty, Loading } from "../lib/ui";
 import { fill, useT, type DictKey } from "../lib/i18n";
 
 type Draft = {
-  id: string; created_at: string; channel: "email" | "feishu"; kind: string; to: string[]; subject: string; body: string;
+  id: string; created_at: string; channel: "email" | "feishu" | "notify"; kind: string; to: string[]; subject: string; body: string;
   attachments: string[]; status: "pending" | "sent" | "discarded" | "failed"; approved_by: string; sent_at: string; error: string;
 };
 type Filter = "pending" | "sent" | "failed" | "discarded" | "all";
@@ -43,7 +43,7 @@ export default function Reports() {
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [kind, setKind] = useState("weekly");
-  const [channel, setChannel] = useState<"email" | "feishu">("email");
+  const [channel, setChannel] = useState<"email" | "feishu" | "notify">("email");
   const [to, setTo] = useState("");
 
   const refresh = useCallback(async () => {
@@ -103,9 +103,10 @@ export default function Reports() {
           <select className={inputCls} value={kind} onChange={(e) => setKind(e.target.value)}>
             {KINDS.map(([k, label]) => <option key={k} value={k}>{t(label)}</option>)}
           </select>
-          <select className={inputCls} value={channel} onChange={(e) => setChannel(e.target.value as "email" | "feishu")}>
+          <select className={inputCls} value={channel} onChange={(e) => setChannel(e.target.value as "email" | "feishu" | "notify")}>
             <option value="email">{t("rep.channel.email")}</option>
             <option value="feishu">{t("rep.channel.feishu")}</option>
+            <option value="notify">{t("rep.channel.notify")}</option>
           </select>
           {channel === "email" && (
             <input className={cn(inputCls, "w-72")} value={to} onChange={(e) => setTo(e.target.value)} placeholder={t("rep.to.placeholder")} />
@@ -139,7 +140,7 @@ export default function Reports() {
                     {d.subject}
                   </button>
                   <Badge className={STATUS_TONE[d.status]}>{t(STATUS_KEY[d.status])}</Badge>
-                  <span className="text-xs text-dim">{d.channel === "email" ? t("rep.channel.email") : t("rep.channel.feishu")}{d.to.length > 0 && ` → ${d.to.join(", ")}`}</span>
+                  <span className="text-xs text-dim">{t(`rep.channel.${d.channel}`)}{d.to.length > 0 && ` → ${d.to.join(", ")}`}</span>
                   <span className="num ml-auto text-xs text-dim">{ts(Date.parse(d.created_at) / 1000)}</span>
                 </div>
                 {d.status === "sent" && <div className="mt-1 text-xs text-dim">{fill(t("rep.sentBy"), { who: d.approved_by })}</div>}

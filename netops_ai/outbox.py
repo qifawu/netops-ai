@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 STATUSES = ("pending", "sent", "discarded", "failed")
-CHANNELS = ("email", "feishu")
+CHANNELS = ("email", "feishu", "notify")
 
 
 class OutboxError(ValueError):
@@ -149,6 +149,59 @@ def feishu_sender(webhook_url: str) -> Callable[[dict[str, Any]], None]:
         ok, err = send_card(webhook_url, card)
         if not ok:
             raise OutboxError(f"feishu send failed: {err}")
+    return send
+
+
+def notify_targets(env: dict[str, str] | None = None) -> list[tuple[str, str]]:
+    """解析 `NOTIFY_URLS`：Apprise 通知地址，用换行、逗号或空白分隔；每项可写成 `标签|地址`，不写标签就算无标签。
+    地址里带 token/密码，所以**只能从环境变量/配置读，永远不进草稿、不进日志、不进错误信息**。
+    草稿只能挑标签（`to` 字段），不能自带地址——想发到哪里是管理员配好的，不是草稿内容说了算。"""
+    cfg = env if env is not None else dict(os.environ)
+    out: list[tuple[str, str]] = []
+    for raw in cfg.get("NOTIFY_URLS", "").replace(",", " ").split():
+        tag, sep, url = raw.partition("|")
+        out.append((tag.strip().lower(), url.strip()) if sep else ("", raw.strip()))
+    return [(t, u) for t, u in out if u]
+
+
+def notify_tags(env: dict[str, str] | None = None) -> list[str]:
+    """管理员配好的标签清单（去重、去空），给界面当可选项。"""
+    return sorted({t for t, _ in notify_targets(env) if t})
+
+
+def notify_sender(env: dict[str, str] | None = None) -> Callable[[dict[str, Any]], None]:
+    """通用通知通道：基于开源库 Apprise（BSD-2，90+ 服务：Slack / Teams / 钉钉 / 企业微信 / Telegram / 通用 webhook
+    `json://` / 邮件 `mailto://` 等，见 https://github.com/caronc/apprise ）。
+    草稿 `to` 填标签就只发给带这些标签的目标；留空发给所有目标。草稿里写了配置里不存在的标签 → 报错，不静默丢掉。
+    没配 NOTIFY_URLS 或没装 apprise 直接报错，不假装成功。"""
+    cfg = env if env is not None else dict(os.environ)
+
+    def send(rec: dict[str, Any]) -> None:
+        targets = notify_targets(cfg)
+        if not targets:
+            raise OutboxError("notify is not configured (NOTIFY_URLS)")
+        wanted = [t.strip().lower() for t in rec.get("to") or [] if t.strip()]
+        unknown = [t for t in wanted if t not in {tg for tg, _ in targets}]
+        if unknown:
+            raise OutboxError(f"unknown notify tag(s): {', '.join(unknown)}")
+        try:
+            import apprise
+        except ImportError as exc:
+            raise OutboxError("apprise is not installed (pip install apprise)") from exc
+        ap = apprise.Apprise()
+        for tag, url in targets:
+            if wanted and tag not in wanted:
+                continue
+            if not ap.add(url):
+                raise OutboxError("a NOTIFY_URLS entry is not a valid Apprise URL")  # 不回显地址：里面有凭证
+        if len(ap) == 0:
+            raise OutboxError("no notify target matched")
+        body = rec["body"]
+        if rec.get("attachments"):
+            body += chr(10) * 2 + "（附件未随通知发送：" + ", ".join(Path(a).name for a in rec["attachments"]) + "）"
+        if not ap.notify(title=rec["subject"], body=body):
+            raise OutboxError("notify failed (at least one target did not accept the message)")
+
     return send
 
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { cn } from "../lib/api";
-import { Badge, Card, CardHead, Empty, Icon, Loading, PATH, SectionTitle } from "../lib/ui";
+import { Badge, Card, CardHead, Empty, FoldCard, Icon, Loading, PATH, SectionTitle } from "../lib/ui";
 import { AiInline, AiText } from "../lib/aitext";
 import { call } from "../lib/sopui";
 import { fill, useT, type DictKey } from "../lib/i18n";
@@ -53,6 +53,7 @@ const CONNECTION_CARDS: { key: string; titleKey: DictKey; icon: string; testTarg
   { key: "zabbix", titleKey: "settings.card.zabbix", icon: PATH.bell, testTarget: "zabbix" },
   { key: "llm", titleKey: "settings.card.llm", icon: PATH.spark, testTarget: "llm" },
   { key: "feishu", titleKey: "settings.card.feishu", icon: PATH.send },
+  { key: "notify", titleKey: "settings.card.notify", icon: PATH.send },
   { key: "device", titleKey: "settings.card.device", icon: PATH.terminal },
   { key: "kb", titleKey: "settings.card.kb", icon: PATH.list },
 ];
@@ -146,7 +147,7 @@ export default function Settings() {
 
       <section>
         <SectionTitle title={t("settings.connection.title")} />
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-2 items-start gap-4">
           {CONNECTION_CARDS.map((c) => (
             <ConnCard key={c.key} title={t(c.titleKey)} icon={c.icon} items={byGroupThenSub.connection[c.key] || []}
               dirty={dirty} onChange={setField}
@@ -159,17 +160,18 @@ export default function Settings() {
 
       <section>
         <SectionTitle title={t("settings.runtime.title")} />
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-2 items-start gap-4">
           {RUNTIME_GROUPS.map((g) => {
             const items = byGroupThenSub.runtime[g.key] || [];
             if (items.length === 0) return null;
             return (
-              <Card key={g.key} className="overflow-hidden">
-                <CardHead title={t(g.titleKey)} />
+              <FoldCard key={g.key} title={t(g.titleKey)}
+                summary={fill(t("settings.runtime.summary"), { n: items.length, m: items.filter((x) => x.source !== "unset").length })}
+                forceOpen={items.some((x) => x.key in dirty)}>
                 <div className="divide-y divide-line">
                   {items.map((x) => <RuntimeRow key={x.key} item={x} dirty={dirty} onChange={setField} />)}
                 </div>
-              </Card>
+              </FoldCard>
             );
           })}
         </div>
@@ -206,15 +208,15 @@ function ConnCard({ title, icon, items, dirty, onChange, testTarget, testResult,
   const feishu = title === t("settings.card.feishu");
   const configuredCount = items.filter((x) => (x.sensitive ? x.configured : !!x.value)).length;
   return (
-    <Card className="overflow-hidden">
-      <CardHead title={title} icon={<Icon d={icon} className="text-slate-500" />}
-        note={feishu ? fill(t("settings.configuredRatioTemplate"), { done: configuredCount, total: items.length }) : undefined}
+    <FoldCard title={title} icon={<Icon d={icon} className="text-slate-500" />}
+      summary={fill(t("settings.configuredRatioTemplate"), { done: configuredCount, total: items.length })}
+      forceOpen={items.some((x) => x.key in dirty) || testResult?.ok === false}
         right={feishu ? <HelpTip text={t("settings.feishuNoTest")} /> : onTest && (
           <button onClick={onTest} disabled={testResult?.busy}
             className="rounded-[3px] border border-[#c3cad2] bg-white px-2 py-[3px] text-xs font-medium text-slate-700 transition hover:border-brand hover:text-brand disabled:opacity-50">
             {testResult?.busy ? t("settings.testing") : t("settings.testConnection")}
           </button>
-        )} />
+        )}>
       {testTarget && testResult && testResult.ok !== undefined && (
         <div className={cn("px-5 py-2 text-xs", testResult.ok ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700")}>
           {testResult.ok ? "✓" : "✗"} {testResult.message}（{testResult.elapsed_ms} ms）
@@ -246,7 +248,7 @@ function ConnCard({ title, icon, items, dirty, onChange, testTarget, testResult,
       <div className="divide-y divide-line">
         {items.map((x) => <FieldRow key={x.key} item={x} dirty={dirty} onChange={onChange} />)}
       </div>
-    </Card>
+    </FoldCard>
   );
 }
 
