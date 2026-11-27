@@ -206,7 +206,7 @@ def _append_sop_hint(reply: str, trace: ChatRunTrace, record: ToolCallRecord) ->
     return reply + trace.sop_hint_for_tool_result(record)
 
 
-def _tools_from_specs(module, specs, trace, budget, *, name_of, cli_name: str) -> list[StructuredTool]:
+def _tools_from_specs(module, specs, trace, budget, *, name_of, cli_name: str, now_floor=None) -> list[StructuredTool]:
     """一张 spec 表 → 一批注册给模型的工具。`zbx-cli` 和 `nb-cli` 共用这一份。
 
     **两套 CLI 各写一遍这个循环就是在等着它们分叉。** 下面那段注释记的三次
@@ -221,6 +221,7 @@ def _tools_from_specs(module, specs, trace, budget, *, name_of, cli_name: str) -
 
         def run_tool(_spec=spec, _handler=handler, **kwargs):
             started = time.perf_counter()
+            floor_token = zbx_cli._NOW_FLOOR.set(int(now_floor)) if (now_floor and module is zbx_cli) else None
             full_args = _args_for_spec(_spec, dict(kwargs))
             # 落盘标签必须就是注册给模型的名字。两处手写两个名字，出图过滤器因此坏过三次。
             record = ToolCallRecord(tool=name_of(_spec), args=full_args, ok=False)
@@ -240,6 +241,8 @@ def _tools_from_specs(module, specs, trace, budget, *, name_of, cli_name: str) -
                 record.error = f"{type(exc).__name__}: {exc}"
                 return _append_sop_hint(json.dumps({"error": record.error}, ensure_ascii=False), trace, record)
             finally:
+                if floor_token is not None:
+                    zbx_cli._NOW_FLOOR.reset(floor_token)
                 record.elapsed_ms = int((time.perf_counter() - started) * 1000)
                 trace.record_tool_call(record, budget)
 
@@ -254,9 +257,9 @@ def _tools_from_specs(module, specs, trace, budget, *, name_of, cli_name: str) -
     return tools
 
 
-def build_zabbix_tools(trace: ChatRunTrace, budget: AgentLoopBudget | None = None) -> list[StructuredTool]:
+def build_zabbix_tools(trace: ChatRunTrace, budget: AgentLoopBudget | None = None, *, alert_clock=None) -> list[StructuredTool]:
     return _tools_from_specs(zbx_cli, zbx_cli.COMMANDS, trace, budget or AgentLoopBudget(),
-                             name_of=lambda spec: zabbix_tool_name(spec.name), cli_name="zbx-cli")
+                             name_of=lambda spec: zabbix_tool_name(spec.name), cli_name="zbx-cli", now_floor=alert_clock)
 
 
 def build_topology_tools(trace: ChatRunTrace, budget: AgentLoopBudget | None = None) -> list[StructuredTool]:
@@ -547,13 +550,13 @@ def build_inspection_tools(trace: ChatRunTrace, budget: AgentLoopBudget | None =
     """
     budget = budget or AgentLoopBudget()
 
-    def run_inspection_tool(rescan: bool = False, lookback_days: int = 7) -> str:
+    def run_inspection_tool(rescan: bool = False, lookback_days: int = 7, host: str = "") -> str:
         from netops_ai.api import dashboard
         from netops_ai.inspection.report import render_inspection_markdown
 
         started = time.perf_counter()
         record = ToolCallRecord(
-            tool=RUN_INSPECTION_TOOL_NAME, args={"rescan": rescan, "lookback_days": lookback_days}, ok=False
+            tool=RUN_INSPECTION_TOOL_NAME, args={"rescan": rescan, "lookback_days": lookback_days, "host": host}, ok=False
         )
         try:
             if rescan:
@@ -565,6 +568,12 @@ def build_inspection_tools(trace: ChatRunTrace, budget: AgentLoopBudget | None =
                 if payload is None:
                     record.error = "还没有巡检结果，要跑一次得传 rescan=true"
                     return json.dumps({"error": record.error}, ensure_ascii=False)
+            if host.strip():
+                # 全网报告动辄 100KB（几百条发现），agent 通常只关心告警那一台：按主机名（包含匹配、不分大小写）过滤
+                key = host.strip().lower()
+                payload = {**payload, "findings": [f for f in payload.get("findings") or []
+                                                   if key in str(f.get("host_name", "")).lower()]}
+                source += f"（只含主机名包含 {host.strip()!r} 的发现）"
             out = {
                 "source": source,
                 "scanned_hosts": payload.get("scanned_hosts", 0),
@@ -590,6 +599,7 @@ def build_inspection_tools(trace: ChatRunTrace, budget: AgentLoopBudget | None =
                 "（持续单向变化、周期性冲高、反复抖动又自愈）。"
                 "rescan=false（默认）读取最近一次巡检的缓存结果，秒级返回；"
                 "rescan=true 重新扫描全网，耗时数分钟。lookback_days 是扫描回看天数，默认 7。"
+                "host：只看主机名包含这段文字的发现（强烈建议填告警那台设备；不填会返回全网约 100KB 的报告）。"
                 "返回 source、scanned_hosts、finding_count 和已排好版的 markdown 报告。"
             ),
         )
@@ -753,7 +763,7 @@ def build_chat_tools(
  当工具」这个形状能跑，RAGFlow 只是多一个来源，不是要重新设计。
     """
     tools = [
-        *build_zabbix_tools(trace, budget),
+        *build_zabbix_tools(trace, budget, alert_clock=alert_clock),
         *build_device_tools(trace, budget, device_host=device_host),
         *build_sop_tools(trace, budget, alert_clock=alert_clock),
         *build_topology_tools(trace, budget),

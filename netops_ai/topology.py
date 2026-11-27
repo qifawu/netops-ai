@@ -156,7 +156,13 @@ def _load_topology_file(path: Path = TOPOLOGY_PATH) -> dict[str, TopologyDevice]
     if not path.exists():
         raise FileNotFoundError(f"没有拓扑记录：{path}")
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    devices = data.get("devices")
+    return parse_topology_data(data)
+
+
+def parse_topology_data(data: dict) -> dict[str, TopologyDevice]:
+    """把「拓扑数据」（`{"devices": [...]}`）校验并解析成设备表。yaml 文件和 HTTP 导入接口共用这一份，
+    所以接口接受什么、文件接受什么永远一致。"""
+    devices = data.get("devices") if isinstance(data, dict) else None
     if not isinstance(devices, list):
         raise ValueError("topology.yaml 格式错误：devices 必须是列表")
 

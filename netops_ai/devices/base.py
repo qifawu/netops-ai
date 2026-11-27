@@ -11,9 +11,26 @@
 
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass, field
 
 from .whitelist import CommandWhitelist, Verdict
+
+
+_REFUSAL_RE = re.compile(
+    r"^\s*(?:% ?(?:Invalid input|Unknown command|Ambiguous command|Incomplete command|Unrecognized command)"
+    r"|Line has invalid autocommand|Error: ?Unrecognized command|Unrecognized command found|Error:? ?Wrong parameter|"
+    r"\^\s*$)", re.I | re.M)
+
+
+def _device_refusal(output: str) -> str:
+    """输出很短、且整个就是设备的报错行 → 返回那行报错；正常输出（哪怕里面某行带 `%` 日志标记）返回空串。"""
+    text = output.strip()
+    if not text or len(text) > 400:
+        return ""
+    first = next((ln.strip() for ln in text.splitlines() if ln.strip() and not set(ln.strip()) <= {"^", " "}), "")
+    return first[:160] if _REFUSAL_RE.match(first) else ""
 
 
 @dataclass(frozen=True)
@@ -64,6 +81,10 @@ class DeviceAdapter:
             output = self._execute_one(verdict.command)
         except Exception as exc:  # 子类的连接/读取错误，不让它变成裸异常炸穿上层
             return CommandResult(command=command, allowed=True, error=str(exc))
+        refusal = _device_refusal(output)
+        if refusal:
+            # 设备自己拒了这条命令（权限不够、语法不认）。输出只是一行报错，却被标成成功，agent 会把它当「查过了、没东西」。
+            return CommandResult(command=command, allowed=True, output=output, error=f"设备拒绝执行：{refusal}")
         return CommandResult(command=command, allowed=True, output=output)
 
     def run_many(self, commands) -> list[CommandResult]:

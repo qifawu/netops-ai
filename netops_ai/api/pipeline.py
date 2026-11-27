@@ -1279,14 +1279,49 @@ def _rearm_window_timer(host_key: str, window: _IncidentWindow, *, quiet: int, w
     timer.start()
 
 
-def process_alert(payload: dict) -> dict:
+def external_alert_context(norm: dict) -> tuple[str, str, int, str, dict]:
+    """给「不是 Zabbix 来的」告警造一份跟 `fetch_zabbix_context()` 同形状的上下文：
+    (人可读文本, hostid, 告警 clock, 出错信息, meta)。正文就是这条告警自己带来的字段；后面取证照常用设备命令和
+    zbx_* 工具（主机在 Zabbix 里就能查到，不在就返回空，agent 自己会改用设备命令）。
+    hostid 用 `ext:<来源>:<主机>` 做攒批窗口的键，同一台设备连着来的外部告警仍然会被合并成一个事件。"""
+    from netops_ai import topology as _topo
+
+    host = str(norm["host"])
+    try:
+        dev = _topo.resolve_device(_topo.load_topology(), host)
+    except Exception:  # noqa: BLE001 - 拓扑读不出来不该挡住告警进来
+        dev = None
+    clock = int(norm.get("time") or time.time())
+    details = json.dumps(norm.get("details") or {}, ensure_ascii=False, indent=2)
+    nl = chr(10)
+    when = datetime.fromtimestamp(clock, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    text = nl.join([
+        f"## 外部告警（来源 {norm['source']}）",
+        "",
+        f"- 名称：{norm['name']}",
+        f"- 主机：{host}（管理地址 {dev.host if dev else '未知'}）",
+        f"- 级别：{norm.get('severity') or '未提供'}",
+        f"- 时刻：{when} UTC",
+        "",
+        "### 来源原始字段",
+        "",
+        "```json",
+        details,
+        "```",
+        "",
+    ])
+    meta = {"triggerid": "", "tags": [], "interfaces": [], "name": norm["name"], "device_host": dev.host if dev else ""}
+    return text, f"ext:{norm['source']}:{host}", clock, "", meta
+
+
+def process_alert(payload: dict, *, context: tuple | None = None) -> dict:
     """webhook 收到事件之后立刻跑的轻量处理：拉这条告警自己的 Zabbix 原文，
     注册进同主机的 incident 窗口。**真正的取数、分析、CASE 库落地、发卡
     在窗口关闭时统一做**（见 `_flush_incident_window`），不在这里。
     """
     eventid = str(payload.get("eventid", ""))
     started_at = datetime.now(timezone.utc).isoformat()
-    zabbix_text, hostid, alert_clock, zbx_err, meta = fetch_zabbix_context(eventid)
+    zabbix_text, hostid, alert_clock, zbx_err, meta = context if context is not None else fetch_zabbix_context(eventid)
     env = _env()
 
     alert = _PendingAlert(

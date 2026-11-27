@@ -306,8 +306,13 @@ class CommandWhitelist:
         #
         # 区分办法：真正的第二个子句一定以一个 IOS 管道动词开头。
         for seg in parts[1].split("|")[1:]:
-            first = seg.strip().split(None, 1)[:1]
+            toks = seg.strip().split(None, 2)
+            first = toks[:1]
             if first and first[0].lower() in _PIPE_VERBS:
+                # `last` 既是 IOS-XE 的管道动词（`| last 5`，后面跟数字），也是日志里常见的普通词（`Last reset`）。
+                # 正则「或」里出现 `Last reset` 不是第二个子句；只有后面跟数字才按动词算。
+                if first[0].lower() == "last" and not (len(toks) > 1 and toks[1].isdigit()):
+                    continue
                 return None, f"只允许一个过滤子句，{first[0]!r} 是第二个"
         if not _PIPE_ARG_RE.match(parts[1]):
             return None, f"{clause} 的参数里有不允许的字符"

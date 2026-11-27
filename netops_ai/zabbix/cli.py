@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import sys
+import contextvars
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -145,6 +146,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
             ParamSpec("since", ("--from",), "起始时间：Unix 秒（整数或数字字符串，如 1790391000）或相对时间字符串（如 -30m、-2h；单位 m/h/d/w）。", ID_OR_TIME_SCHEMA, default="-30m"),
             ParamSpec("until", ("--to",), "结束时间，格式同 since；不填表示到现在。", ID_OR_TIME_SCHEMA, default=""),
             ParamSpec("include", ("--include",), "只留包含这段文字的行，如 LINK 或 Ethernet0/1。", {"type": "string"}, default=""),
+            ParamSpec("exclude", ("--exclude",), "丢掉包含这段文字的行（不分大小写）。SNMP trap 原文常常占满返回篇幅、把真正的日志挤掉：先不带 exclude 看一眼 trap 行长什么样（比如以 PDU INFO 开头），再用那段文字做 exclude。", {"type": "string"}, default=""),
             # 默认 500 不是随便定的：Zabbix history.get 的 limit 是按 clock 降序在服务端截断的，
             # 发生在我们按 line_time 过滤/排序之前。补发积压量一旦超过这个数，真正落在故障
             # 窗口内、clock 较早的证据会在到达我们代码之前就被截没——finding #4/5，理论
@@ -227,12 +229,25 @@ def _load_dotenv(path: Path) -> dict[str, str]:
     return env
 
 
+#: 「现在」的下限。相对时间（-1h / -7d）默认从墙钟「现在」往回算，但监控服务器 / 设备的时钟可能比这台机器快
+#: （实验网实测：EVE 虚拟机把本地时间当 UTC，比宿主机快 8 小时）——告警时刻在「未来」，`-24h` 的窗口整个落在告警之前，
+#: 查不到任何告警时段的数据，agent 的 6 次实测全撞上。所以：已知告警时刻时，「现在」取 max(墙钟, 告警时刻)。
+#: 线上时钟同步时告警一定不晚于现在，这个下限不起作用。用 ContextVar 是因为工具在线程里并发跑，不能用全局变量。
+_NOW_FLOOR: contextvars.ContextVar[int | None] = contextvars.ContextVar("zbx_now_floor", default=None)
+
+
+def _now() -> int:
+    floor = _NOW_FLOOR.get()
+    wall = int(time.time())
+    return max(wall, int(floor)) if floor else wall
+
+
 def _env() -> dict[str, str]:
     return {**_load_dotenv(REPO_ROOT / ".env"), **os.environ}
 
 
 def parse_time(value: str | int, *, now: int | None = None) -> int:
-    now = int(time.time()) if now is None else now
+    now = _now() if now is None else now
     value = str(value).strip()
     if value.isdigit():
         return int(value)
@@ -309,7 +324,7 @@ def cmd_syslog(args: argparse.Namespace) -> dict[str, Any]:
  列监控项 → 认出 `value_type=2` → 按 itemid 取历史 → 合并排序。
  gpt-5.5 都没走通这四步，那就不该指望模型，该把四步包成一个工具。
     """
-    now = int(time.time())
+    now = _now()
     since = parse_time(args.since, now=now)
     until = parse_time(args.until, now=now) if args.until else now
     if args.dry_run:
@@ -341,6 +356,9 @@ def cmd_syslog(args: argparse.Namespace) -> dict[str, Any]:
     needle = str(args.include or "").strip()
     if needle:
         rows = [r for r in rows if needle.lower() in str(r["line"]).lower()]
+    drop = str(getattr(args, "exclude", "") or "").strip()
+    if drop:
+        rows = [r for r in rows if drop.lower() not in str(r["line"]).lower()]
     # 按 line_time（这行真实描述的时间）排序/截取，不是按 clock（Zabbix 写入的时间）——
     # 补发积压时一批旧行会共享同一个 clock，按 clock 排会把它们原样堆在一起，
     # 按 line_time 排它们才会落回自己本来的时间线位置。
@@ -415,7 +433,7 @@ def _history_type_for(zbx, item_id: str) -> int:
 
 
 def cmd_history(args: argparse.Namespace) -> dict[str, Any]:
-    now = int(time.time())
+    now = _now()
     since = parse_time(args.since, now=now)
     if args.dry_run:
         return {"dry_run": [{"method": "history.get", "params": {"itemids": args.item_id, "time_from": since, "time_till": now, "limit": args.limit}}]}
@@ -442,7 +460,7 @@ def cmd_history(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def cmd_trends(args: argparse.Namespace) -> dict[str, Any]:
-    now = int(time.time())
+    now = _now()
     since = parse_time(args.since, now=now)
     if args.dry_run:
         return {"dry_run": [{"method": "trend.get", "params": {"itemids": args.item_id, "time_from": since, "time_till": now, "limit": args.limit}}]}
@@ -585,7 +603,7 @@ def _downsample_payload(series: list[dict[str, Any]], *, target: int) -> dict[st
 
 
 def cmd_top_talkers(args: argparse.Namespace) -> dict[str, Any]:
-    now = int(time.time())
+    now = _now()
     since = parse_time("-" + args.window if not args.window.startswith("-") else args.window, now=now)
     if args.dry_run:
         return {"dry_run": [{"method": "host.get", "params": {"output": ["hostid", "host", "name"]}}, {"method": "item.get", "params": {"hostids": "<each-host>", "key_filter": args.key}}, {"method": "trend.get", "params": {"itemids": "<each-item>", "time_from": since, "time_till": now}}]}
@@ -654,7 +672,7 @@ def cmd_top_talkers(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def cmd_chart(args: argparse.Namespace) -> dict[str, Any]:
-    now = int(time.time())
+    now = _now()
     since = parse_time(args.since, now=now)
     use_trends = (now - since) > 48 * 3600
     if args.dry_run:

@@ -16,6 +16,23 @@ class ZabbixWebhookPayload(BaseModel):
     host: str = Field(default="")
 
 
+class GenericAlertPayload(BaseModel):
+    """中立的告警入口：任何监控/告警系统（Prometheus Alertmanager、Grafana、LibreNMS、自研脚本……）
+    只要能 POST 这几个字段就能接进来，不用先是 Zabbix。Zabbix 自己的 webhook 保持不变。
+
+    `id` 只允许字母数字和 `_.-`（它会变成记录文件名的一部分）；落盘事件号是 `<source>-<id>`，
+    不同来源的相同 id 不会撞车。`details` 放来源自己的原始字段，原样进分析上下文。
+    """
+
+    source: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9_-]+$")
+    id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    name: str = Field(min_length=1, max_length=300)
+    host: str = Field(min_length=1, max_length=200)
+    severity: str = Field(default="", max_length=32)
+    time: int | None = Field(default=None, description="事件发生时刻，Unix 秒；不填用收到的时刻")
+    details: dict = Field(default_factory=dict)
+
+
 class ChatRequest(BaseModel):
     """对话请求体。
 

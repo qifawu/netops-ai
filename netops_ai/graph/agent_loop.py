@@ -803,11 +803,12 @@ def _normalize_history_query(
         if not host:
             return None
         include = str(args.get("include", "") or "")
+        exclude = str(args.get("exclude", "") or "")  # 过滤条件也是查询的一部分：同窗口换 exclude 不是重复查询
         window = _normalize_history_window(args, now=now)
         if window is None:
             return None
         q_window, q_label, end_is_now = window
-        return ("syslog", f"{host}\0{include}"), q_window, q_label, now, end_is_now
+        return ("syslog", f"{host}\0{include}\0{exclude}"), q_window, q_label, now, end_is_now
     return None
 
 

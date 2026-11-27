@@ -15,10 +15,11 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import dashboard
-from .pipeline import _env, process_alert
+from .pipeline import _env, external_alert_context, process_alert
 from .schemas import (
     BasicScheduleRequest,
     ChatRequest,
+    GenericAlertPayload,
     InspectionConfigRequest,
     InspectionIgnoreRequest,
     PlaybookApproveRequest,
@@ -88,6 +89,28 @@ def zabbix_webhook(payload: ZabbixWebhookPayload, background_tasks: BackgroundTa
     background_tasks.add_task(process_alert, payload.model_dump())
     return {"status": "accepted", "eventid": payload.eventid}
 
+
+@app.post("/webhooks/alerts")
+def generic_alert(payload: GenericAlertPayload, background_tasks: BackgroundTasks, request: Request) -> dict:
+    """中立告警入口（见 `GenericAlertPayload`）。配了 `ALERT_INGEST_TOKEN` 就要求请求头 `X-Alert-Token` 一致，
+    没配不校验（跟 Zabbix webhook 一样，实验环境用；公网上必须放在带认证的反向代理后面）。"""
+    import hmac
+
+    token = _env().get("ALERT_INGEST_TOKEN", "")
+    if token and not hmac.compare_digest(request.headers.get("X-Alert-Token", ""), token):
+        return JSONResponse({"status": "unauthorized"}, status_code=401)
+    norm = payload.model_dump()
+    eventid = f"{norm['source']}-{norm['id']}"
+    event = {"eventid": eventid, "name": norm["name"], "severity": norm["severity"], "clock": str(norm.get("time") or ""),
+             "hostid": "", "host": norm["host"], "source": norm["source"]}
+    # 上下文（要读拓扑，拓扑可能走 NetBox 网络请求）放到后台里算，接口本身立刻返回
+    background_tasks.add_task(lambda: process_alert(event, context=external_alert_context(norm)))
+    return {"status": "accepted", "eventid": eventid}
+
+
+from netops_ai.api.topology_source import router as _topology_source_router  # noqa: E402
+
+app.include_router(_topology_source_router)  # 拓扑数据中立导入/导出
 
 from netops_ai.api.kb import router as _kb_router  # noqa: E402
 
