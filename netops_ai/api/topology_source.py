@@ -40,6 +40,8 @@ def _to_data(topo: dict[str, T.TopologyDevice]) -> dict:
             item["aliases"] = list(d.aliases)
         if d.role:
             item["role"] = d.role
+        if d.vendor:
+            item["vendor"] = d.vendor
         if d.links:
             item["links"] = [{"local_interface": k.local_interface, "peer": k.peer, "peer_interface": k.peer_interface}
                              for k in d.links]

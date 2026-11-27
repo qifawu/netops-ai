@@ -63,6 +63,8 @@ class TopologyDevice:
     platform: str = ""
     software_version: str = ""
     interfaces: tuple[TopologyInterface, ...] = ()
+    #: 设备厂商标识，决定用哪套命令白名单和配置快照命令。不写就用 `DEVICE_VENDOR`。
+    vendor: str = ""
 
 
 AdapterFactory = Callable[[TopologyDevice], DeviceAdapter]
@@ -197,6 +199,7 @@ def parse_topology_data(data: dict) -> dict[str, TopologyDevice]:
             links=tuple(links),
             aliases=aliases,
             role=str(item.get("role") or "").strip().lower(),  # core / aggregation / access，可选
+            vendor=str(item.get("vendor") or "").strip().lower(),
             interfaces=tuple(
                 TopologyInterface(link.local_interface, link.peer, link.peer_interface)
                 for link in links
@@ -252,7 +255,7 @@ def known_device_labels(topology: dict[str, TopologyDevice]) -> list[str]:
 
 def _default_adapter_factory(device: TopologyDevice) -> DeviceAdapter:
     cfg = env()
-    vendor = cfg.get("DEVICE_VENDOR", "cisco")
+    vendor = device.vendor or cfg.get("DEVICE_VENDOR", "cisco")
     transport = cfg.get("DEVICE_TRANSPORT", "ssh").strip().lower() or "ssh"
     if transport == "ssh-shell":
         from netops_ai.devices.ssh_shell import SSHShellDeviceAdapter

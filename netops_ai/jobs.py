@@ -23,7 +23,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-JOBS = ("isp-flap", "traffic-daily", "traffic-weekly", "traffic-monthly", "version-reminder", "cve", "topology")
+JOBS = ("isp-flap", "traffic-daily", "traffic-weekly", "traffic-monthly", "version-reminder", "cve", "topology",
+        )
 
 
 def _zabbix() -> Any:
@@ -81,6 +82,8 @@ def run_version_reminder(known: dict[str, Any], adapter_factory: Callable[[Any],
     behind = [r["device"] for r in rows if r["status"] == "behind"]
     draft = VP.create_reminder_draft(rows, channel=channel, to=to, root=root)
     return [f"{len(rows)} devices checked, behind target: {', '.join(behind) or 'none'}"] + ([f"draft {draft['id']} ({draft['status']})"] if draft else [])
+
+
 
 
 def main(argv: list[str] | None = None) -> int:

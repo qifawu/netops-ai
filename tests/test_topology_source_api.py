@@ -73,3 +73,12 @@ def test_put_invalid_leaves_file_untouched(env):
     before = path.read_text(encoding="utf-8")
     assert c.put("/api/topology/source", json={"devices": [{"name": "A"}]}, headers={"X-Admin-Token": "tok"}).status_code == 422
     assert path.read_text(encoding="utf-8") == before
+
+
+def test_vendor_field_round_trips(env):
+    path, c = env
+    data = {"devices": [{"name": "X1", "host": "10.9.9.9", "vendor": "Cisco"}]}
+    assert c.put("/api/topology/source", json=data, headers={"X-Admin-Token": "tok"}).status_code == 200
+    topo = T._load_topology_file(path)
+    assert topo["X1"].vendor == "cisco"
+    assert c.get("/api/topology/source").json()["data"]["devices"][0]["vendor"] == "cisco"
