@@ -108,6 +108,7 @@ def generic_alert(payload: GenericAlertPayload, background_tasks: BackgroundTask
     return {"status": "accepted", "eventid": eventid}
 
 
+
 from netops_ai.api.topology_source import router as _topology_source_router  # noqa: E402
 
 app.include_router(_topology_source_router)  # 拓扑数据中立导入/导出
