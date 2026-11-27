@@ -78,6 +78,24 @@ class TelnetDeviceAdapter(DeviceAdapter):
             self._sock.settimeout(old_timeout)
         return data.decode(errors="replace")
 
+    def _read_extra(self, wait: float) -> str:
+        """最多再等 `wait` 秒，看有没有后续数据；没有返回空串。"""
+        if not hasattr(self._sock, "gettimeout"):  # 测试里的假 socket：排好的数据没有「迟到的后续」，一次 recv 吃掉边界标记就行
+            try:
+                chunk = self._sock.recv(8192)
+            except socket.timeout:
+                return ""
+            return chunk.decode(errors="replace") if chunk else ""
+        old = self._sock.gettimeout()
+        self._sock.settimeout(wait)
+        try:
+            data = self._sock.recv(8192)
+        except socket.timeout:
+            return ""
+        finally:
+            self._sock.settimeout(old)
+        return data.decode(errors="replace") if data else ""
+
     @staticmethod
     def _looks_complete(text: str) -> bool:
         tail = text[-200:]
@@ -141,6 +159,17 @@ class TelnetDeviceAdapter(DeviceAdapter):
         self._drain()
         self._sock.sendall((command + "\r\n").encode())
         raw = self._read_until_quiet(2.5)
+        # 「看起来像提示符」不等于读完了：有的设备配置第一行是方括号版本号（形如 `[V300R022C00SPC100]`），跟方括号形式的系统视图提示符长得一样，
+        # 设备还在往外吐配置。像提示符时再多等 0.4 秒看有没有后续数据，有就接着读（真提示符之后不会再有数据，只多花 0.4 秒）。
+        for _ in range(2000):
+            if not self._looks_complete(raw):
+                break
+            more = self._read_extra(0.4)
+            if not more:
+                break
+            raw += more
+            if not self._looks_complete(raw):
+                raw += self._read_until_quiet(2.5)
         # 分页兜底：关分页命令偶尔被登录后的提示/告警吃掉（真机实测），输出会停在 `---- More ----`。
         # 这种情况每遇到一次发一个空格翻页，直到出现真正的提示符；上限防止死循环。
         for _ in range(300):
