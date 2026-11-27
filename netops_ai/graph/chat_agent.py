@@ -62,6 +62,7 @@ from netops_ai.graph.agent_loop import (
 
 
 from netops_ai.graph.tool_names import (
+    CONFIG_CHANGES_TOOL_NAME,
     DEVICE_SHOW_MANY_TOOL_NAME,
     DEVICE_SHOW_TOOL_NAME,
     RUN_INSPECTION_TOOL_NAME,
@@ -604,6 +605,8 @@ def build_inspection_tools(trace: ChatRunTrace, budget: AgentLoopBudget | None =
             ),
         )
     ]
+
+
 
 
 def build_history_tools(trace: ChatRunTrace, budget: AgentLoopBudget | None = None) -> list[StructuredTool]:

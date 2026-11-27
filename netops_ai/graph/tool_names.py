@@ -18,6 +18,8 @@ TOPOLOGY_NEIGHBORS_TOOL_NAME = "topology_neighbors"
 RUN_INSPECTION_TOOL_NAME = "run_inspection"
 LIST_ANALYSES_TOOL_NAME = "list_analyses"
 GET_ANALYSIS_TOOL_NAME = "get_analysis"
+#: 配置快照对比：告警前最近一份快照 → 现在改了什么（会员版有配置备份才有这个工具）。
+CONFIG_CHANGES_TOOL_NAME = "config_changes"
 
 
 #: 同一个能力两个名字：agent 叫 `device_show`，SOP 动作叫 `device`。落进剧本前要翻译，
@@ -48,6 +50,7 @@ def registered_readonly_tool_names() -> set[str]:
         RUN_INSPECTION_TOOL_NAME,
         LIST_ANALYSES_TOOL_NAME,
         GET_ANALYSIS_TOOL_NAME,
+        CONFIG_CHANGES_TOOL_NAME,
         # **这两组从各自的 spec 表算，不手写。** `topology_neighbors` 以前是
         # 手写在这张清单里的：加一个 NetBox 工具就得记得来这里补一行，
         # 忘了的症状是白名单里没有它、调用被拒，而拒绝理由长得像模型编了个
